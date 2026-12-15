@@ -1,4 +1,4 @@
-import json, os, re, urllib.parse, urllib.request
+import json, os, re, time, urllib.parse, urllib.request
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 MANAGER_CHAT = os.environ.get("MANAGER_CHAT", "")
@@ -39,10 +39,8 @@ def parse_start(text):
     lead = {}
     for i, key in enumerate(FIELDS):
         if i < len(parts) and parts[i]:
-            lead[key] = urllib.parse.unquote(parts[i])
+            lead[key] urllib.parse.unquote(parts[i])
     lead["phone"] = re.sub(r"\D", "", lead.get("phone", ""))
-    if not lead.get("id"):
-        lead["id"] = "L" + str(int(lead.get("stamp_ms") or 0)).upper()
     return lead
 
 
@@ -79,10 +77,12 @@ def load_pending():
         return []
 
 
-def find_lead(lead_id):
-    for x in load_pending():
-        if x.get("id") == lead_id:
-            return x
+def find_lead(lead_id, tries=1):
+    for _ in range(tries):
+        for x in load_pending():
+            if x.get("id") == lead_id:
+                return x
+        time.sleep(5)
     return None
 
 
@@ -142,7 +142,7 @@ def main():
             m = re.match(r"^/start\s+lead_(\S+)", text)
             lead = state["leads"].get(m.group(1)) if m else None
             if not lead and m:
-                lead = find_lead(m.group(1))
+                lead = find_lead(m.group(1), tries=3)
             if lead:
                 state["leads"][lead["id"]] = lead
                 lead = dict(lead)
