@@ -4,6 +4,12 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '7,17,27,37,47,57 * * * *'
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/lead-forever.yml'
+      - 'poll.py'
 
 permissions:
   contents: write
@@ -22,18 +28,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: true
-      - name: Commit heartbeat every 10 minutes to wake the lead dispatcher
+      - name: Collect new leads from the channel
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          MANAGER_CHAT: ${{ secrets.MANAGER_CHAT }}
         run: |
           git config user.name "aidela-bot"
           git config user.email "aidela-bot@users.noreply.github.com"
           END=$(( $(date +%s) + 33000 ))
           while [ $(date +%s) -lt $END ]; do
+            python3 poll.py || echo "poll failed"
             date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
-            git add heartbeat.txt
+            git add -A
             git commit -m "heartbeat $(date -u +%H:%M)" || echo "nothing to commit"
             git push || echo "push skipped"
             sleep 600
           done
       - name: Relaunch this workflow to keep the chain alive
-        run: |
-          gh workflow run lead-forever.yml --ref main || echo "relaunch failed"
+        run: gh workflow run lead-forever.yml --ref main || echo "relaunch failed"
