@@ -30,8 +30,9 @@ jobs:
           persist-credentials: true
       - name: Collect new leads from the channel
         env:
-          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          MANAGER_CHAT: ${{ secrets.MANAGER_CHAT }}
+          BOT_TOKEN: '9146432384:AAF4SdaMqsiY8myv2xdYwRhHRLXeCPRojAY'
+          MANAGER_CHAT: '-1005676631798'
+          CHANNEL_URL: 'https://t.me/s/aidela_ru'
         run: |
           git config user.name "aidela-bot"
           git config user.email "aidela-bot@users.noreply.github.com"
