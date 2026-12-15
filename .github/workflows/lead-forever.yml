@@ -21,20 +21,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: true
-      - name: Poll the channel for new leads
+      - name: Reply to clients and collect leads
         env:
           BOT_TOKEN: '9146432384:AAF4SdaMqsiY8myv2xdYwRhHRLXeCPRojAY'
           MANAGER_CHAT: '-1005676631798'
           CHANNEL_URL: 'https://t.me/s/aidela_ru'
         run: |
+          python3 reply.py || echo "reply failed"
           python3 poll.py || echo "poll failed"
           date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
-      - name: Commit only when a new lead appears
+      - name: Commit state
         run: |
           git config user.name "aidela-bot"
           git config user.email "aidela-bot@users.noreply.github.com"
-          if ! git diff --quiet -- pending_leads.json leads_seen.json; then
-            git add pending_leads.json leads_seen.json heartbeat.txt
-            git commit -m "new lead $(date -u +%H:%M)" || echo "nothing to commit"
+          if ! git diff --quiet -- pending_leads.json leads_seen.json bot_state.json heartbeat.txt; then
+            git add pending_leads.json leads_seen.json bot_state.json heartbeat.txt
+            git commit -m "state $(date -u +%H:%M)" || echo "nothing to commit"
             git push || echo "push skipped"
           fi
