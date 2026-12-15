@@ -3,43 +3,38 @@ name: lead-forever
 on:
   workflow_dispatch:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '*/5 * * * *'
 
 permissions:
   contents: write
-  actions: write
 
 concurrency:
   group: lead-forever
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  loop:
+  poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: true
-      - name: Poll the channel and commit only when a new lead appears
+      - name: Poll the channel for new leads
         env:
           BOT_TOKEN: '9146432384:AAF4SdaMqsiY8myv2xdYwRhHRLXeCPRojAY'
           MANAGER_CHAT: '-1005676631798'
           CHANNEL_URL: 'https://t.me/s/aidela_ru'
         run: |
+          python3 poll.py || echo "poll failed"
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
+      - name: Commit only when a new lead appears
+        run: |
           git config user.name "aidela-bot"
           git config user.email "aidela-bot@users.noreply.github.com"
-          END=$(( $(date +%s) + 32000 ))
-          while [ $(date +%s) -lt $END ]; do
-            python3 poll.py || echo "poll failed"
-            date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
-            if ! git diff --quiet -- pending_leads.json leads_seen.json; then
-              git add pending_leads.json leads_seen.json heartbeat.txt
-              git commit -m "new lead $(date -u +%H:%M)" || echo "nothing to commit"
-              git push || echo "push skipped"
-            fi
-            sleep 600
-          done
-      - name: Relaunch this workflow to keep the chain alive
-        run: gh workflow run lead-forever.yml --ref main || echo "relaunch failed"
+          if ! git diff --quiet -- pending_leads.json leads_seen.json; then
+            git add pending_leads.json leads_seen.json heartbeat.txt
+            git commit -m "new lead $(date -u +%H:%M)" || echo "nothing to commit"
+            git push || echo "push skipped"
+          fi
