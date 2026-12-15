@@ -2,20 +2,21 @@ name: lead-forever
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'heartbeat.txt'
+  schedule:
+    - cron: '7,17,27,37,47,57 * * * *'
 
 permissions:
   contents: write
   actions: write
 
+concurrency:
+  group: lead-forever
+  cancel-in-progress: false
+
 jobs:
   loop:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,16 +26,14 @@ jobs:
         run: |
           git config user.name "aidela-bot"
           git config user.email "aidela-bot@users.noreply.github.com"
-          END=$(( $(date +%s) + 32400 ))
+          END=$(( $(date +%s) + 33000 ))
           while [ $(date +%s) -lt $END ]; do
             date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
             git add heartbeat.txt
-            git commit -m "watcher $(date -u +%H:%M)" || echo "nothing to commit"
+            git commit -m "heartbeat $(date -u +%H:%M)" || echo "nothing to commit"
             git push || echo "push skipped"
             sleep 600
           done
       - name: Relaunch this workflow to keep the chain alive
         run: |
           gh workflow run lead-forever.yml --ref main || echo "relaunch failed"
-          sleep 30
-          gh workflow run lead-watcher.yml --ref main || echo "watcher relaunch failed"
