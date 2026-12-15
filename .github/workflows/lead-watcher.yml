@@ -8,7 +8,7 @@ on:
     branches:
       - main
     paths:
-      - 'heartbeat.txt'
+      - 'watcher.txt'
 
 permissions:
   contents: write
@@ -21,11 +21,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: true
-      - name: Commit heartbeat to wake the lead dispatcher
+      - name: Wait for the next poll window
+        run: sleep 600
+      - name: Wake the lead dispatcher
         run: |
-          date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > watcher.txt
           git config user.name "aidela-bot"
           git config user.email "aidela-bot@users.noreply.github.com"
-          git add heartbeat.txt
-          git commit -m "poll $(date -u +%H:%M)" || echo "nothing to commit"
+          git add watcher.txt
+          git commit -m "watcher $(date -u +%H:%M)" || echo "nothing to commit"
           git push || echo "push skipped"
