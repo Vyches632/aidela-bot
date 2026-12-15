@@ -21,6 +21,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: true
+      - name: Wait for the next poll window
+        run: sleep 600
       - name: Touch heartbeat to wake the lead dispatcher
         run: |
           date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
