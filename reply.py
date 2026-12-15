@@ -72,6 +72,20 @@ def reply_text(lead, name):
             "Напишите, что для вас важнее: скорость ответа или чтобы бот сам отбирал лиды — подстрою.")
 
 
+def load_pending():
+    try:
+        return json.load(open(PENDING))
+    except Exception:
+        return []
+
+
+def find_lead(lead_id):
+    for x in load_pending():
+        if x.get("id") == lead_id:
+            return x
+    return None
+
+
 def main():
     state = {"offset": -30, "leads": {}}
     try:
@@ -81,10 +95,7 @@ def main():
     state.setdefault("offset", -30)
     state.setdefault("leads", {})
 
-    try:
-        pending = json.load(open(PENDING))
-    except Exception:
-        pending = []
+    pending = load_pending()
     have = {x.get("id") for x in pending}
 
     upd = api("getUpdates", {"offset": state["offset"], "limit": 100, "timeout": 0,
@@ -96,12 +107,22 @@ def main():
         uid = u.get("update_id")
         state["offset"] = max(state.get("offset", -30), uid + 1)
 
-        msg = u.get("message") or {}
+        msg = u.get("message") or u.get("channel_post") or {}
         chat = msg.get("chat") or {}
-        if chat.get("type") != "private":
-            continue
         text = msg.get("text") or ""
         name = chat.get("first_name") or "Клиент"
+
+        if chat.get("type") == "channel":
+            lead = parse_lead(text)
+            if lead.get("id") and lead["id"] not in have:
+                pending.append(lead)
+                have.add(lead["id"])
+                state["leads"][lead["id"]] = lead
+                print("channel lead accepted:", lead["id"])
+            continue
+
+        if chat.get("type") != "private":
+            continue
 
         lead = parse_start(text)
         if lead:
@@ -120,7 +141,13 @@ def main():
         else:
             m = re.match(r"^/start\s+lead_(\S+)", text)
             lead = state["leads"].get(m.group(1)) if m else None
-            if not lead:
+            if not lead and m:
+                lead = find_lead(m.group(1))
+            if lead:
+                state["leads"][lead["id"]] = lead
+                lead = dict(lead)
+                lead["chat_id"] = str(chat.get("id"))
+            else:
                 lead = {"task": "", "service": "", "budget": ""}
 
         try:
