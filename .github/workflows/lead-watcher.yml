@@ -4,26 +4,24 @@ on:
   schedule:
     - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - 'watcher.txt'
 
 permissions:
   contents: write
 
+concurrency:
+  group: lead-watcher
+  cancel-in-progress: true
+
 jobs:
   wake:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: true
-      - name: Wait for the next poll window
-        run: sleep 600
-      - name: Wake the lead dispatcher
+      - name: Touch the watcher file to wake the lead dispatcher
         run: |
           date -u +"%Y-%m-%dT%H:%M:%SZ" > watcher.txt
           git config user.name "aidela-bot"
