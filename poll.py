@@ -1,8 +1,7 @@
-import json, os, re, html, urllib.request, datetime
+import json, os, re, html, urllib.request
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
 CHANNEL = os.environ.get("CHANNEL_URL", "https://t.me/s/aidela_ru")
-TOKEN = os.environ.get("BOT_TOKEN", "")
 STATE = "leads_seen.json"
 PENDING = "pending_leads.json"
 
@@ -16,12 +15,12 @@ def fetch_channel():
     seen = {}
     for _ in range(15):
         req = urllib.request.Request("https://t.me" + path, headers=UA)
-        html_raw = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
-        blocks = re.findall(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', html_raw, re.S)
+        raw = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
+        blocks = re.findall(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', raw, re.S)
         for b in blocks:
             text = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", b))).strip()
             seen.setdefault(text[:80], text)
-        nxt = re.findall(r'href="(/s/aidela_ru\?before=\d+)"', html_raw)
+        nxt = re.findall(r'href="(/s/aidela_ru\?before=\d+)"', raw)
         if not nxt or nxt[0] == path:
             break
         path = nxt[0]
@@ -41,14 +40,19 @@ def parse_lead(text):
     return lead
 
 
-def main():
+def load(path, default):
     try:
-        seen_state = json.load(open(STATE))
+        return json.load(open(path))
     except Exception:
-        seen_state = {"ids": []}
-    known = set(seen_state.get("ids", []))
+        return default
 
-    pending = []
+
+def main():
+    known = set(load(STATE, {"ids": []}).get("ids", []))
+    existing = load(PENDING, [])
+    have = {x.get("id") for x in existing}
+
+    new = []
     for text in fetch_channel():
         if "ID заявки" not in text:
             continue
@@ -56,34 +60,16 @@ def main():
         if not lead.get("id") or lead["id"] in known:
             continue
         known.add(lead["id"])
-        pending.append(lead)
+        if lead["id"] not in have:
+            existing.append(lead)
+            have.add(lead["id"])
+        new.append(lead["id"])
 
-    if pending:
-        seen_state = {"ids": sorted(known)}
-        json.dump(seen_state, open(STATE, "w"), ensure_ascii=False, indent=1)
-        existing = []
-        try:
-            existing = json.load(open(PENDING))
-        except Exception:
-            existing = []
-        have = {x.get("id") for x in existing}
-        for lead in pending:
-            if lead["id"] not in have:
-                existing.append(lead)
-        json.dump(existing, open(PENDING, "w"), ensure_ascii=False, indent=1)
+    json.dump({"ids": sorted(known)}, open(STATE, "w"), ensure_ascii=False, indent=1)
+    json.dump(existing, open(PENDING, "w"), ensure_ascii=False, indent=1)
 
-    if pending and TOKEN:
-        try:
-            ids = ", ".join(p["id"] for p in pending)
-            body = json.dumps({"chat_id": os.environ.get("MANAGER_CHAT", "-1005676631798"),
-                               "text": "🚨 Новые заявки ждут в таблицу: " + ids}).encode()
-            req = urllib.request.Request("https://api.telegram.org/bot" + TOKEN + "/sendMessage",
-                                         data=body, headers={"Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=20).read()
-        except Exception as e:
-            print("notify failed:", e)
-
-    print("new leads:", len(pending))
+    print("new leads:", len(new), new)
+    print("pending total:", len(existing))
 
 
 if __name__ == "__main__":
