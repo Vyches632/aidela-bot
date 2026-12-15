@@ -1,0 +1,31 @@
+name: lead-watcher
+
+on:
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'watcher.txt'
+
+permissions:
+  contents: write
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Wake the lead dispatcher
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > watcher.txt
+          git config user.name "aidela-bot"
+          git config user.email "aidela-bot@users.noreply.github.com"
+          git add watcher.txt
+          git commit -m "watcher $(date -u +%H:%M)" || echo "nothing to commit"
+          git push || echo "push skipped"
