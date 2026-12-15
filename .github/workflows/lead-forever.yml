@@ -26,9 +26,17 @@ jobs:
           BOT_TOKEN: '9146432384:AAF4SdaMqsiY8myv2xdYwRhHRLXeCPRojAY'
           MANAGER_CHAT: '-1005676631798'
           CHANNEL_URL: 'https://t.me/s/aidela_ru'
+          SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON }}
+          SHEET_ID: '1F6zv02AAfpUQBF5FSeloY1iGRfGmDil54XuObbR0CVE'
         run: |
+          pip install --quiet google-auth google-auth-oauthlib || true
           python3 reply.py || echo "reply failed"
           python3 poll.py || echo "poll failed"
+          if [ -n "$SERVICE_ACCOUNT_JSON" ]; then
+            python3 sheets.py || echo "sheets failed"
+          else
+            echo "no service account, funnel write skipped"
+          fi
           date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
       - name: Commit state
         run: |
