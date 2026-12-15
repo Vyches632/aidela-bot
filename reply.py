@@ -39,9 +39,57 @@ def parse_start(text):
     lead = {}
     for i, key in enumerate(FIELDS):
         if i < len(parts) and parts[i]:
-            lead[key] urllib.parse.unquote(parts[i])
+            lead[key] = urllib.parse.unquote(parts[i])
     lead["phone"] = re.sub(r"\D", "", lead.get("phone", ""))
+    if not lead.get("id"):
+        lead["id"] = "L" + str(int(time.time() * 1000)).upper()
     return lead
+
+
+def load_pending():
+    try:
+        return json.load(open(PENDING))
+    except Exception:
+        return []
+
+
+def fetch_channel_leads():
+    """Собрать заявки прямо из канала (резервный путь, если poll.py ещё не отработал)."""
+    import html
+    UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
+    path = "/s/aidela_ru"
+    out = []
+    for _ in range(4):
+        try:
+            req = urllib.request.Request("https://t.me" + path, headers=UA)
+            raw = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
+        except Exception as e:
+            print("channel fetch failed:", e)
+            break
+        blocks = re.findall(r'<div class="tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>', raw, re.S)
+        for b in blocks:
+            text = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", b))).strip()
+            if "ID заявки" in text:
+                out.append(parse_lead(text))
+        nxt = re.findall(r'href="(/s/aidela_ru\?before=\d+)"', raw)
+        if not nxt or nxt[0] == path:
+            break
+        path = nxt[0]
+    return out
+
+
+def wait_for_lead(lead_id, seconds=90):
+    """Дождаться, пока заявка появится в очереди (poll.py ходит раз в 5 минут)."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        for x in load_pending():
+            if x.get("id") == lead_id:
+                return x
+        for x in fetch_channel_leads():
+            if x.get("id") == lead_id:
+                return x
+        time.sleep(15)
+    return None
 
 
 def lead_text(lead):
@@ -70,22 +118,6 @@ def reply_text(lead, name):
             "Напишите, что для вас важнее: скорость ответа или чтобы бот сам отбирал лиды — подстрою.")
 
 
-def load_pending():
-    try:
-        return json.load(open(PENDING))
-    except Exception:
-        return []
-
-
-def find_lead(lead_id, tries=1):
-    for _ in range(tries):
-        for x in load_pending():
-            if x.get("id") == lead_id:
-                return x
-        time.sleep(5)
-    return None
-
-
 def main():
     state = {"offset": -30, "leads": {}}
     try:
@@ -97,9 +129,14 @@ def main():
 
     pending = load_pending()
     have = {x.get("id") for x in pending}
+    known_leads = {}
+    for x in pending:
+        if x.get("id"):
+            known_leads[x["id"]] = x
 
     upd = api("getUpdates", {"offset": state["offset"], "limit": 100, "timeout": 0,
                               "allowed_updates": ["message", "channel_post"]})
+    print("pending loaded:", len(pending))
     updates = upd.get("result", [])
     print("updates:", len(updates))
 
@@ -107,24 +144,22 @@ def main():
         uid = u.get("update_id")
         state["offset"] = max(state.get("offset", -30), uid + 1)
 
-        msg = u.get("message") or u.get("channel_post") or {}
+        msg = u.get("message") or {}
         chat = msg.get("chat") or {}
+        if chat.get("type") != "private":
+            continue
         text = msg.get("text") or ""
         name = chat.get("first_name") or "Клиент"
 
-        if chat.get("type") == "channel":
-            lead = parse_lead(text)
-            if lead.get("id") and lead["id"] not in have:
-                pending.append(lead)
-                have.add(lead["id"])
-                state["leads"][lead["id"]] = lead
-                print("channel lead accepted:", lead["id"])
-            continue
-
-        if chat.get("type") != "private":
-            continue
-
         lead = parse_start(text)
+        if lead is None:
+            m0 = re.match(r"^/start\s+lead_(\S+)", text)
+            if m0:
+                cand = known_leads.get(m0.group(1))
+                if cand:
+                    lead = dict(cand)
+                    lead["chat_id"] = str(chat.get("id"))
+                    state["leads"][lead["id"]] = lead
         if lead:
             lead["chat_id"] = str(chat.get("id"))
             state["leads"][lead["id"]] = lead
@@ -140,15 +175,24 @@ def main():
                     print("manager notify failed:", e)
         else:
             m = re.match(r"^/start\s+lead_(\S+)", text)
-            lead = state["leads"].get(m.group(1)) if m else None
-            if not lead and m:
-                lead = find_lead(m.group(1), tries=3)
-            if lead:
-                state["leads"][lead["id"]] = lead
+            key = m.group(1) if m else None
+            lead = state["leads"].get(key) if key else None
+            if not lead and key:
+                lead = known_leads.get(key)
+            if not lead and key:
+                print("waiting for lead in queue:", key)
+                lead = wait_for_lead(key)
+                if lead:
+                    pending.append(lead)
+                    have.add(lead["id"])
+                    known_leads[lead["id"]] = lead
+                    print("lead found in channel:", lead["id"])
+            if not lead:
+                lead = {"task": "", "service": "", "budget": ""}
+            else:
                 lead = dict(lead)
                 lead["chat_id"] = str(chat.get("id"))
-            else:
-                lead = {"task": "", "service": "", "budget": ""}
+                state["leads"][lead["id"]] = lead
 
         try:
             api("sendMessage", {"chat_id": chat.get("id"), "text": reply_text(lead, name),
@@ -157,6 +201,8 @@ def main():
         except Exception as e:
             print("reply failed:", e)
 
+    for k, v in known_leads.items():
+        state["leads"].setdefault(k, v)
     json.dump(state, open(STATE, "w"), ensure_ascii=False, indent=1)
     json.dump(pending, open(PENDING, "w"), ensure_ascii=False, indent=1)
     print("offset now:", state["offset"], "pending:", len(pending))
