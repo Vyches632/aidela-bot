@@ -1,0 +1,38 @@
+name: lead-scan
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+  push:
+    branches:
+      - main
+    paths:
+      - 'heartbeat.txt'
+      - 'pending_leads.json'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lead-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Find new leads in the channel and stage them
+        run: python3 poll.py
+      - name: Commit staged leads so the dispatcher wakes up
+        run: |
+          git config user.name "aidela-bot"
+          git config user.email "aidela-bot@users.noreply.github.com"
+          git add poll.py pending_leads.json leads_seen.json
+          git commit -m "staged leads $(date -u +%H:%M)" || echo "nothing to commit"
+          git push || echo "push skipped"
