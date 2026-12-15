@@ -1,0 +1,1 @@
+poll $(date -u +%H:%M)
