@@ -1,0 +1,109 @@
+import json, os, re, urllib.request
+
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
+STATE = "bot_state.json"
+
+TAGS = [("\U0001F464", "fio"), ("\U0001F4DE", "phone"), ("\U0001F4CD", "region"),
+        ("\U0001F3E2", "biz"), ("\U0001F6E0", "service"), ("\U0001F3AF", "task"),
+        ("\U0001F4B0", "budget"), ("\U0001F4DD", "about"), ("\U0001F550", "date")]
+
+
+def api(method, payload=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request("https://api.telegram.org/bot%s/%s" % (BOT_TOKEN, method),
+                                 data=data,
+                                 headers={"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
+
+
+def parse_lead(text):
+    lead = {}
+    for line in text.split("\n"):
+        line = line.strip()
+        for tag, key in TAGS:
+            if line.startswith(tag + " "):
+                lead[key] = line[len(tag) + 1:].strip()
+    m = re.search(r"ID [^:]*:\s*(\S+)", text)
+    lead["id"] = m.group(1) if m else ""
+    lead["phone"] = re.sub(r"\D", "", lead.get("phone", ""))
+    return lead
+
+
+def reply_text(lead, name):
+    task = lead.get("task") or "задача не указана"
+    service = lead.get("service") or "Telegram-бот и автоответчик"
+    budget = lead.get("budget") or "не указан"
+    return ("\U0001F44B %s, заявка принята — уже в работе.\n"
+            "Что вы указали: %s, %s, бюджет %s.\n"
+            "Что получите: бот отвечает клиенту сразу и круглосуточно; квалифицирует по объёму, бюджету и срокам; "
+            "передаёт вам готовую карточку с контактами; ведёт счёт заявок.\n"
+            "Обычно 3–5 дней: сценарий, подключение к каналам, тест на реальных заявках.\n"
+            "Напишите, что для вас важнее: скорость ответа или чтобы бот сам отбирал лиды — подстрою."
+            % (name or "Клиент", task, service, budget))
+
+
+def main():
+    state = {"offset": -30, "leads": {}}
+    try:
+        state = json.load(open(STATE))
+    except Exception:
+        pass
+    state.setdefault("offset", -30)
+    state.setdefault("leads", {})
+
+    upd = api("getUpdates", {"offset": state["offset"], "limit": 100, "timeout": 0,
+                             "allowed_updates": ["message", "channel_post"]})
+    updates = upd.get("result", [])
+    print("updates:", len(updates))
+
+    pending = []
+    try:
+        pending = json.load(open("pending_leads.json"))
+    except Exception:
+        pending = []
+    have = {x.get("id") for x in pending}
+
+    for u in updates:
+        uid = u.get("update_id")
+        state["offset"] = max(state.get("offset", -30), uid + 1)
+
+        post = u.get("channel_post") or {}
+        if post.get("text", "").startswith("\U0001F514 Новая заявка"):
+            lead = parse_lead(post["text"])
+            if lead.get("id"):
+                state["leads"][lead["id"]] = lead
+                if lead["id"] not in have:
+                    pending.append(lead)
+                    have.add(lead["id"])
+                    print("new lead:", lead["id"])
+            continue
+
+        msg = u.get("message") or {}
+        chat = msg.get("chat") or {}
+        if chat.get("type") != "private":
+            continue
+        text = msg.get("text") or ""
+        name = chat.get("first_name") or "Клиент"
+        lead = None
+        m = re.match(r"^/start\s+lead_(\S+)", text)
+        if m:
+            lead = state["leads"].get(m.group(1))
+            if lead:
+                lead["chat_id"] = str(chat.get("id"))
+                print("client matched lead:", m.group(1))
+        if not lead:
+            lead = {"task": "", "service": "", "budget": ""}
+        try:
+            api("sendMessage", {"chat_id": chat.get("id"), "text": reply_text(lead, name),
+                                 "disable_web_page_preview": True})
+            print("replied to", chat.get("id"))
+        except Exception as e:
+            print("reply failed:", e)
+
+    json.dump(state, open(STATE, "w"), ensure_ascii=False, indent=1)
+    json.dump(pending, open("pending_leads.json", "w"), ensure_ascii=False, indent=1)
+    print("offset now:", state["offset"])
+
+
+if __name__ == "__main__":
+    main()
