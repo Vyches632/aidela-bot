@@ -1,0 +1,24 @@
+name: poll-leads
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Touch heartbeat to wake the lead dispatcher
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
+          git config user.name "aidela-bot"
+          git config user.email "aidela-bot@users.noreply.github.com"
+          git add heartbeat.txt
+          git commit -m "poll $(date -u +%H:%M)" || echo "nothing to commit"
+          git push || echo "push skipped"
