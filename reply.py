@@ -2,44 +2,37 @@ import json, os, re, time, urllib.parse, urllib.request
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 MANAGER_CHAT = os.environ.get("MANAGER_CHAT", "")
+OWNER_CHATS = {x.strip() for x in os.environ.get("OWNER_CHATS", "318406017").split(",") if x.strip()}
+if MANAGER_CHAT:
+    OWNER_CHATS.add(str(MANAGER_CHAT))
 STATE = "bot_state.json"
 PENDING = "pending_leads.json"
 
-TAGS = [("\U0001F464", "fio"), ("\U0001F4DE", "phone"), ("\U0001F4CD", "region"),
-        ("\U0001F3E2", "biz"), ("\U0001F6E0", "service"), ("\U0001F3AF", "task"),
-        ("\U0001F4B0", "budget"), ("\U0001F4DD", "about"), ("\U0001F550", "date")]
-FIELDS = ["id", "fio", "phone", "region", "biz", "service", "task", "budget", "about", "stamp"]
+TAGS = [("\U0001F464", "fio"), ("\U0001F4DE", "phone"), ("\U0001F4CD", "region"), ("\U0001F3E2", "biz"), ("\U0001F6E0", "service"), ("\U0001F3AF", "task"), ("\U0001F4B0", "budget"), ("\U0001F4DD", "about"), ("\U0001F550", "stamp")]
 
 
 def api(method, payload=None):
+    url = "https://api.telegram.org/bot%s/%s" % (BOT_TOKEN, method)
     data = json.dumps(payload).encode() if payload is not None else None
-    req = urllib.request.Request("https://api.telegram.org/bot%s/%s" % (BOT_TOKEN, method),
-                                 data=data, headers={"Content-Type": "application/json"})
-    return json.loads(urllib.request.urlopen(req, timeout=30).read().decode())
-
-
-def parse_lead(text):
-    lead = {}
-    for line in text.split("\n"):
-        line = line.strip()
-        for tag, key in TAGS:
-            if line.startswith(tag + " "):
-                lead[key] = line[len(tag) + 1:].strip()
-    m = re.search(r"ID [^:]*:\s*(\S+)", text)
-    lead["id"] = m.group(1) if m else ""
-    lead["phone"] = re.sub(r"\D", "", lead.get("phone", ""))
-    return lead
+    req = urllib.request.Request(url, data=data, method="POST" if data else "GET",
+                                 headers={"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(req, timeout=40).read().decode())
 
 
 def parse_start(text):
-    """LEAD|id|fio|phone|region|biz|service|task|budget|about|stamp"""
-    if not text.startswith("LEAD|"):
+    if not text or not text.startswith("/start"):
         return None
-    parts = text.split("|")
+    parts = text.split()
+    if len(parts) < 2:
+        return None
     lead = {}
-    for i, key in enumerate(FIELDS):
-        if i < len(parts) and parts[i]:
-            lead[key] = urllib.parse.unquote(parts[i])
+    for chunk in parts[1:]:
+        if "=" not in chunk:
+            continue
+        k, v = chunk.split("=", 1)
+        lead[k] = v.replace("_", " ").strip()
+    if not lead:
+        return None
     lead["phone"] = re.sub(r"\D", "", lead.get("phone", ""))
     if not lead.get("id"):
         lead["id"] = "L" + str(int(time.time() * 1000)).upper()
@@ -118,6 +111,17 @@ def reply_text(lead, name):
             "Напишите, что для вас важнее: скорость ответа или чтобы бот сам отбирал лиды — подстрою.")
 
 
+PRICE_TEXT = ("\U0001F4B0 Стоимость: лицензия бота под ваш канал и сценарий — 1 700–4 500 \u20bd разово. "
+              "В эту сумму входит: настройка сценария и подключение к вашим каналам, тест на реальных заявках. "
+              "Ежемесячной платы за сам бот нет — платите только за связь и рекламу, если ими пользуетесь. "
+              "Позвоните или напишите — посчитаем под ваш объём заявок.")
+
+
+def price_text(name):
+    return ("\U0001F44B " + (name or "Клиент") + ", отвечаю по цене.\n" + PRICE_TEXT +
+            "\nУточните, сколько заявок в месяц и из каких каналов идут — прикину точную стоимость.")
+
+
 def main():
     state = {"offset": -30, "leads": {}}
     try:
@@ -147,6 +151,9 @@ def main():
         msg = u.get("message") or {}
         chat = msg.get("chat") or {}
         if chat.get("type") != "private":
+            continue
+        if str(chat.get("id")) in OWNER_CHATS:
+            print("owner chat, skipped:", chat.get("id"))
             continue
         text = msg.get("text") or ""
         name = chat.get("first_name") or "Клиент"
@@ -194,8 +201,11 @@ def main():
                 lead["chat_id"] = str(chat.get("id"))
                 state["leads"][lead["id"]] = lead
 
+        body = reply_text(lead, name)
+        if re.search(r"сколько стоит|стоимость|цена|почём|почем|прайс|сколько будет стоить", text.lower()):
+            body = price_text(name)
         try:
-            api("sendMessage", {"chat_id": chat.get("id"), "text": reply_text(lead, name),
+            api("sendMessage", {"chat_id": chat.get("id"), "text": body,
                                  "disable_web_page_preview": True})
             print("replied to", chat.get("id"))
         except Exception as e:
@@ -204,9 +214,3 @@ def main():
     for k, v in known_leads.items():
         state["leads"].setdefault(k, v)
     json.dump(state, open(STATE, "w"), ensure_ascii=False, indent=1)
-    json.dump(pending, open(PENDING, "w"), ensure_ascii=False, indent=1)
-    print("offset now:", state["offset"], "pending:", len(pending))
-
-
-if __name__ == "__main__":
-    main()
